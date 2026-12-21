@@ -6,7 +6,8 @@ import { useAuth } from '@/context/AuthContext'
 import { useHousehold } from '@/context/HouseholdContext'
 import { createClient } from '@/lib/supabase/client'
 import { Header } from '@/components/layout/Header'
-import { BottomNav, TabType } from '@/components/layout/BottomNav'
+import { BottomNav } from '@/components/layout/BottomNav'
+import { readNavigationTab, saveNavigationTab, type TabType } from '@/lib/navigationSession'
 import { MealsView } from '@/components/meals/MealsView'
 import { ShoppingView } from '@/components/shopping/ShoppingView'
 import { AddExpenseView } from '@/components/expenses/AddExpenseView'
@@ -20,8 +21,8 @@ export default function HomePage() {
   const router = useRouter()
   const supabase = createClient()
 
-  // Onglet principal par défaut : Menus de la semaine
-  const [currentTab, setCurrentTab] = useState<TabType>('meals')
+  // Restaurer l'onglet avant l'affichage du contenu authentifié.
+  const [currentTab, setCurrentTab] = useState<TabType>(readNavigationTab)
   const [addingExpense, setAddingExpense] = useState(false)
   const [shoppingCount, setShoppingCount] = useState<number>(0)
 
@@ -114,7 +115,11 @@ export default function HomePage() {
       {/* Barre de navigation */}
       <BottomNav
         currentTab={currentTab}
-        onTabChange={(tab) => { setAddingExpense(false); setCurrentTab(tab) }}
+        onTabChange={(tab) => {
+          saveNavigationTab(tab)
+          setAddingExpense(false)
+          setCurrentTab(tab)
+        }}
         shoppingItemsCount={shoppingCount}
       />
     </div>

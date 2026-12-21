@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react'
 import { User, Session } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/client'
 import { UserProfile } from '@/types/app'
+import { clearNavigationTab } from '@/lib/navigationSession'
 
 interface AuthContextType {
   user: User | null
@@ -80,7 +81,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'SIGNED_OUT') clearNavigationTab()
       setSession(session)
       setUser(session?.user ?? null)
       if (session?.user) {
@@ -98,6 +100,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     await supabase.auth.signOut()
+    clearNavigationTab()
     setUser(null)
     setProfile(null)
     setSession(null)

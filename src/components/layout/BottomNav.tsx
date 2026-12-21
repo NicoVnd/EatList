@@ -3,7 +3,7 @@
 import React from 'react'
 import { Utensils, ShoppingBag, PieChart, Fuel } from 'lucide-react'
 
-export type TabType = 'meals' | 'shopping' | 'budget' | 'fuel'
+import type { TabType } from '@/lib/navigationSession'
 
 interface BottomNavProps {
   currentTab: TabType
