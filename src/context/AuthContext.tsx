@@ -1,6 +1,6 @@
 'use client'
 
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useState, useRef } from 'react'
 import { User, Session } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/client'
 import { UserProfile } from '@/types/app'
@@ -30,9 +30,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
+  const generation = useRef(0)
   const supabase = createClient()
 
-  const fetchProfile = async (userId: string) => {
+  const fetchProfile = async (targetUser: User) => {
+    const request = ++generation.current
+    const userId = targetUser.id
     try {
       const { data, error } = await supabase
         .from('users')
@@ -40,14 +43,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .eq('id', userId)
         .single()
 
+      if (request !== generation.current) return
       if (!error && data) {
         setProfile(data as UserProfile)
-      } else if (user) {
+      } else {
         // Fallback profile if row is not synced yet
         setProfile({
           id: userId,
-          name: user.user_metadata?.name || user.email?.split('@')[0] || 'Membre',
-          email: user.email || '',
+          name: targetUser.user_metadata?.name || targetUser.email?.split('@')[0] || 'Membre',
+          email: targetUser.email || '',
           created_at: new Date().toISOString(),
         })
       }
@@ -58,21 +62,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshProfile = async () => {
     if (user) {
-      await fetchProfile(user.id)
+      await fetchProfile(user)
     }
   }
 
   useEffect(() => {
     const initializeAuth = async () => {
+      const request = generation.current
       const {
         data: { session },
       } = await supabase.auth.getSession()
 
+      if (request !== generation.current) return
       setSession(session)
       setUser(session?.user ?? null)
 
       if (session?.user) {
-        await fetchProfile(session.user.id)
+        await fetchProfile(session.user)
       }
       setIsLoading(false)
     }
@@ -82,11 +88,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
+      ++generation.current
+      setProfile(null)
       if (event === 'SIGNED_OUT') clearNavigationTab()
       setSession(session)
       setUser(session?.user ?? null)
       if (session?.user) {
-        await fetchProfile(session.user.id)
+        await fetchProfile(session.user)
       } else {
         setProfile(null)
       }
@@ -94,16 +102,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })
 
     return () => {
+      ++generation.current
       subscription.unsubscribe()
     }
   }, [])
 
   const signOut = async () => {
-    await supabase.auth.signOut()
+    ++generation.current
     clearNavigationTab()
     setUser(null)
     setProfile(null)
     setSession(null)
+    await supabase.auth.signOut()
   }
 
   return (

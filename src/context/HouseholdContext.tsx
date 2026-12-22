@@ -1,6 +1,6 @@
 'use client'
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Household, HouseholdMember } from '@/types/app'
 import { useAuth } from './AuthContext'
@@ -38,9 +38,14 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
   const [userHouseholds, setUserHouseholds] = useState<Household[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
+  const userId = user?.id ?? null
+  const generation = useRef(0)
+  const memberGeneration = useRef(0)
+  const loadedUser = useRef<string | null>(null)
   const supabase = createClient()
 
   const fetchMembers = useCallback(async (householdId: string) => {
+    const request = ++memberGeneration.current
     try {
       const { data: membersData, error } = await supabase
         .from('household_members')
@@ -57,7 +62,7 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
         `)
         .eq('household_id', householdId)
 
-      if (!error && membersData) {
+      if (request === memberGeneration.current && !error && membersData) {
         // Formatter les données pour TypeScript
         const formatted = membersData.map((m: any) => ({
           household_id: m.household_id,
@@ -73,7 +78,10 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
   }, [supabase])
 
   const fetchHouseholds = useCallback(async () => {
-    if (!user) {
+    const request = ++generation.current
+    ++memberGeneration.current
+    if (!userId) {
+      loadedUser.current = null
       setHouseholdState(null)
       setMembers([])
       setUserHouseholds([])
@@ -81,14 +89,19 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
       return
     }
 
-    setIsLoading(true)
+    if (loadedUser.current !== userId) {
+      setIsLoading(true)
+      setMembers([])
+    }
+    loadedUser.current = userId
     try {
       // Récupérer les adhésions du user
       const { data: memberships, error: memError } = await supabase
         .from('household_members')
         .select('household_id')
-        .eq('user_id', user.id)
+        .eq('user_id', userId)
 
+      if (request !== generation.current) return
       if (memError || !memberships || memberships.length === 0) {
         setHouseholdState(null)
         setMembers([])
@@ -105,13 +118,16 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
         .select('*')
         .in('id', householdIds)
 
+      if (request !== generation.current) return
       if (!hhError && hhData && hhData.length > 0) {
         setUserHouseholds(hhData as Household[])
         
         // Sélectionner le foyer sauvegardé en localStorage ou le premier par défaut
-        const savedId = typeof window !== 'undefined' ? localStorage.getItem('active_household_id') : null
+        let savedId: string | null = null
+        try { savedId = localStorage.getItem('active_household_id') } catch {}
         const current = hhData.find((h) => h.id === savedId) || hhData[0]
         
+        setMembers([])
         setHouseholdState(current)
         await fetchMembers(current.id)
       } else {
@@ -122,18 +138,21 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       console.error('Error fetching households:', err)
     } finally {
-      setIsLoading(false)
+      if (request === generation.current) setIsLoading(false)
     }
-  }, [user, supabase, fetchMembers])
+  }, [userId, supabase, fetchMembers])
 
   useEffect(() => {
     fetchHouseholds()
+    return () => { ++generation.current; ++memberGeneration.current }
   }, [fetchHouseholds])
 
   const setHousehold = (newHh: Household) => {
+    ++generation.current
+    setMembers([])
     setHouseholdState(newHh)
     if (typeof window !== 'undefined') {
-      localStorage.setItem('active_household_id', newHh.id)
+      try { localStorage.setItem('active_household_id', newHh.id) } catch {}
     }
     fetchMembers(newHh.id)
   }
@@ -231,17 +250,19 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
   const deleteHousehold = async (householdId: string): Promise<{ success: boolean; error?: string }> => {
     if (!user) return { success: false, error: 'Non authentifié' }
     try {
-      const { error } = await supabase
+      const { data: deleted, error } = await supabase
         .from('households')
         .delete()
         .eq('id', householdId)
+        .select('id')
 
+      if (!error && !deleted?.length) return { success: false, error: 'Aucune ligne supprim?e' }
       if (error) {
         return { success: false, error: error.message }
       }
 
       if (typeof window !== 'undefined') {
-        localStorage.removeItem('active_household_id')
+        try { localStorage.removeItem('active_household_id') } catch {}
       }
 
       await fetchHouseholds()
@@ -254,18 +275,20 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
   const leaveHousehold = async (householdId: string): Promise<{ success: boolean; error?: string }> => {
     if (!user) return { success: false, error: 'Non authentifié' }
     try {
-      const { error } = await supabase
+      const { data: deleted, error } = await supabase
         .from('household_members')
         .delete()
         .eq('household_id', householdId)
         .eq('user_id', user.id)
+        .select('household_id')
 
+      if (!error && !deleted?.length) return { success: false, error: 'Aucune ligne supprim?e' }
       if (error) {
         return { success: false, error: error.message }
       }
 
       if (typeof window !== 'undefined') {
-        localStorage.removeItem('active_household_id')
+        try { localStorage.removeItem('active_household_id') } catch {}
       }
 
       await fetchHouseholds()

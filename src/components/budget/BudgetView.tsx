@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { readBudgetViewState, saveBudgetViewState } from '@/lib/navigationSession'
 import { createClient } from '@/lib/supabase/client'
 import { Expense, ExpenseCategory } from '@/types/app'
 import { AddExpenseView } from '@/components/expenses/AddExpenseView'
@@ -61,13 +62,17 @@ export function BudgetView({ category = 'groceries', onAddExpense }: { category?
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
 
   // Mode d'affichage : Mois ou Année
-  const [budgetMode, setBudgetMode] = useState<'month' | 'year'>('month')
+  const [budgetMode, setBudgetMode] = useState<'month' | 'year'>(() => readBudgetViewState(category, household?.id).viewMode ?? 'month')
 
   // Date sélectionnée pour le mode Mois
-  const [currentDate, setCurrentDate] = useState<Date>(new Date())
+  const [currentDate, setCurrentDate] = useState<Date>(() => {
+    const state = readBudgetViewState(category, household?.id)
+    const now = new Date()
+    return new Date(state.year ?? now.getFullYear(), state.month ?? now.getMonth(), 1)
+  })
 
   // Année sélectionnée pour le mode Année
-  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear())
+  const [selectedYear, setSelectedYear] = useState<number>(() => readBudgetViewState(category, household?.id).year ?? new Date().getFullYear())
 
   // Dépenses mensuelles (mode Mois)
   const [monthlyExpenses, setMonthlyExpenses] = useState<Expense[]>([])
@@ -79,8 +84,36 @@ export function BudgetView({ category = 'groceries', onAddExpense }: { category?
 
   // Mois sélectionné dans le graphique annuel (index 0-11)
   const [selectedChartMonth, setSelectedChartMonth] = useState<number | null>(
-    new Date().getFullYear() === selectedYear ? new Date().getMonth() : null
+    () => {
+      const state = readBudgetViewState(category, household?.id)
+      return state.selectedMonth !== undefined ? state.selectedMonth : new Date().getFullYear() === selectedYear ? new Date().getMonth() : null
+    }
   )
+  const scopeKey = JSON.stringify([category, household?.id])
+  const [restoredScope, setRestoredScope] = useState(scopeKey)
+  const monthlyGeneration = useRef(0)
+  const annualGeneration = useRef(0)
+
+  useEffect(() => {
+    const state = readBudgetViewState(category, household?.id)
+    const now = new Date()
+    const year = state.year ?? now.getFullYear()
+    setBudgetMode(state.viewMode ?? 'month')
+    setCurrentDate(new Date(year, state.month ?? now.getMonth(), 1))
+    setSelectedYear(year)
+    setSelectedChartMonth(state.selectedMonth !== undefined ? state.selectedMonth : year === now.getFullYear() ? now.getMonth() : null)
+    setRestoredScope(scopeKey)
+  }, [category, household?.id, scopeKey])
+
+  useEffect(() => {
+    if (restoredScope !== scopeKey) return
+    saveBudgetViewState(category, {
+      viewMode: budgetMode,
+      year: budgetMode === 'year' ? selectedYear : currentDate.getFullYear(),
+      month: currentDate.getMonth(),
+      selectedMonth: selectedChartMonth,
+    }, household?.id)
+  }, [category, household?.id, scopeKey, restoredScope, budgetMode, currentDate, selectedYear, selectedChartMonth])
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.user_id, m.user?.name || 'Membre'])),
@@ -114,6 +147,7 @@ export function BudgetView({ category = 'groceries', onAddExpense }: { category?
   }).format(currentDate)
 
   const fetchMonthlyExpenses = useCallback(async () => {
+    const generation = ++monthlyGeneration.current
     if (!household) return
     setMonthlyLoading(true)
 
@@ -133,30 +167,31 @@ export function BudgetView({ category = 'groceries', onAddExpense }: { category?
         .lte('purchased_at', endDate)
         .order('purchased_at', { ascending: false })
 
-      if (!error && data) {
+      if (generation === monthlyGeneration.current && !error && data) {
         setMonthlyExpenses(data as Expense[])
       }
     } catch (err) {
       console.error('Erreur chargement dépenses mois:', err)
     } finally {
-      setMonthlyLoading(false)
+      if (generation === monthlyGeneration.current) setMonthlyLoading(false)
     }
   }, [household, currentDate, supabase, category])
 
   useEffect(() => {
     fetchMonthlyExpenses()
+    return () => { monthlyGeneration.current++ }
   }, [fetchMonthlyExpenses])
 
   const deleteExpense = async (id: string) => {
     if (!window.confirm('Supprimer cette dépense définitivement ?')) return
-    setMonthlyExpenses((prev) => prev.filter((e) => e.id !== id))
-    setAnnualExpenses((prev) => prev.filter((e) => e.id !== id))
     try {
-      await supabase.from('expenses').delete().eq('id', id)
+      const { error } = await supabase.from('expenses').delete().eq('id', id)
+      if (error) throw error
+      setMonthlyExpenses((prev) => prev.filter((e) => e.id !== id))
+      setAnnualExpenses((prev) => prev.filter((e) => e.id !== id))
     } catch (err) {
       console.error('Erreur suppression dépense:', err)
-      fetchMonthlyExpenses()
-      if (budgetMode === 'year') fetchAnnualExpenses()
+      window.alert('Impossible de supprimer la dépense. Réessayez.')
     }
   }
 
@@ -209,6 +244,7 @@ export function BudgetView({ category = 'groceries', onAddExpense }: { category?
   }
 
   const fetchAnnualExpenses = useCallback(async () => {
+    const generation = ++annualGeneration.current
     if (!household) return
     setAnnualLoading(true)
 
@@ -225,13 +261,13 @@ export function BudgetView({ category = 'groceries', onAddExpense }: { category?
         .lte('purchased_at', endDate)
         .order('purchased_at', { ascending: false })
 
-      if (!error && data) {
+      if (generation === annualGeneration.current && !error && data) {
         setAnnualExpenses(data as Expense[])
       }
     } catch (err) {
       console.error('Erreur chargement dépenses année:', err)
     } finally {
-      setAnnualLoading(false)
+      if (generation === annualGeneration.current) setAnnualLoading(false)
     }
   }, [household, selectedYear, supabase, category])
 
@@ -239,6 +275,7 @@ export function BudgetView({ category = 'groceries', onAddExpense }: { category?
     if (budgetMode === 'year') {
       fetchAnnualExpenses()
     }
+    return () => { annualGeneration.current++ }
   }, [budgetMode, fetchAnnualExpenses])
 
   const annualStats = useMemo(() => {

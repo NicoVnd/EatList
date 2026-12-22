@@ -69,6 +69,10 @@ export default function HomePage() {
     }
   }, [household, supabase])
 
+  useEffect(() => {
+    if (!authLoading && !user) router.push('/login')
+  }, [authLoading, user, router])
+
   if (authLoading || (user && householdLoading)) {
     return (
       <div className="min-h-screen bg-[#FFFDF9] flex flex-col items-center justify-center p-4">
@@ -81,9 +85,6 @@ export default function HomePage() {
   }
 
   if (!user) {
-    if (typeof window !== 'undefined') {
-      router.push('/login')
-    }
     return null
   }
 
@@ -116,11 +117,12 @@ export default function HomePage() {
       <BottomNav
         currentTab={currentTab}
         onTabChange={(tab) => {
+          if (tab === currentTab) return
           saveNavigationTab(tab)
           setAddingExpense(false)
           setCurrentTab(tab)
         }}
-        shoppingItemsCount={shoppingCount}
+        shoppingItemsCount={household ? shoppingCount : 0}
       />
     </div>
   )

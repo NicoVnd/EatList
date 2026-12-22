@@ -25,6 +25,8 @@ export function ShoppingView() {
   const { household, members } = useHousehold()
   const { user } = useAuth()
   const supabase = createClient()
+  const fetchGeneration = useRef(0)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const [items, setItems] = useState<ShoppingItem[]>([])
@@ -42,6 +44,7 @@ export function ShoppingView() {
 
   const fetchItems = useCallback(async () => {
     if (!household) return
+    const generation = ++fetchGeneration.current
     try {
       const { data, error } = await supabase
         .from('shopping_items')
@@ -49,13 +52,17 @@ export function ShoppingView() {
         .eq('household_id', household.id)
         .order('created_at', { ascending: false })
 
-      if (!error && data) {
+      if (generation !== fetchGeneration.current) return
+      if (error) throw error
+      if (data) {
         setItems(data as ShoppingItem[])
       }
     } catch (err) {
+      if (generation !== fetchGeneration.current) return
+      setErrorMessage('Impossible de charger les articles.')
       console.error('Erreur chargement articles:', err)
     } finally {
-      setLoading(false)
+      if (generation === fetchGeneration.current) setLoading(false)
     }
   }, [household, supabase])
 
@@ -98,6 +105,7 @@ export function ShoppingView() {
       .subscribe()
 
     return () => {
+      fetchGeneration.current += 1
       supabase.removeChannel(channel)
     }
   }, [household, supabase, fetchItems])
@@ -106,6 +114,7 @@ export function ShoppingView() {
     e.preventDefault()
     if (!newItemName.trim() || !household || !user) return
 
+    setErrorMessage(null)
     setIsSubmitting(true)
     const name = newItemName.trim()
 
@@ -122,11 +131,16 @@ export function ShoppingView() {
         .select()
         .single()
 
-      if (!error && data) {
+      if (error) throw error
+      if (data) {
+        fetchGeneration.current += 1
+        setLoading(false)
+        setItems((prev) => prev.some((item) => item.id === data.id) ? prev : [data as ShoppingItem, ...prev])
         setNewItemName('')
         inputRef.current?.focus()
       }
     } catch (err) {
+      setErrorMessage("Impossible d'ajouter l'article. R\u00e9essayez.")
       console.error('Erreur ajout article:', err)
     } finally {
       setIsSubmitting(false)
@@ -134,45 +148,54 @@ export function ShoppingView() {
   }
 
   const toggleItem = async (item: ShoppingItem) => {
+    setErrorMessage(null)
     const updatedChecked = !item.checked
     setItems((prev) =>
       prev.map((i) => (i.id === item.id ? { ...i, checked: updatedChecked } : i))
     )
 
     try {
-      await supabase
+      const { error } = await supabase
         .from('shopping_items')
         .update({
           checked: updatedChecked,
           updated_at: new Date().toISOString(),
         })
         .eq('id', item.id)
+      if (error) throw error
     } catch (err) {
       console.error('Erreur modification état:', err)
-      fetchItems()
+      setErrorMessage('Impossible de modifier les articles. R\u00e9essayez.')
+      void fetchItems()
     }
   }
 
   const deleteItem = async (id: string) => {
+    setErrorMessage(null)
     setItems((prev) => prev.filter((i) => i.id !== id))
     try {
-      await supabase.from('shopping_items').delete().eq('id', id)
+      const { error } = await supabase.from('shopping_items').delete().eq('id', id)
+      if (error) throw error
     } catch (err) {
       console.error('Erreur suppression article:', err)
-      fetchItems()
+      setErrorMessage('Impossible de modifier les articles. R\u00e9essayez.')
+      void fetchItems()
     }
   }
 
   const clearCheckedItems = async () => {
+    setErrorMessage(null)
     const checkedIds = items.filter((i) => i.checked).map((i) => i.id)
     if (checkedIds.length === 0) return
 
     setItems((prev) => prev.filter((i) => !i.checked))
     try {
-      await supabase.from('shopping_items').delete().in('id', checkedIds)
+      const { error } = await supabase.from('shopping_items').delete().in('id', checkedIds)
+      if (error) throw error
     } catch (err) {
       console.error('Erreur nettoyage articles cochés:', err)
-      fetchItems()
+      setErrorMessage('Impossible de modifier les articles. R\u00e9essayez.')
+      void fetchItems()
     }
   }
 
@@ -208,6 +231,10 @@ export function ShoppingView() {
     }
   }, [items])
 
+  if (selectedFilterCategory !== 'all' && !categorizedUncheckedItems.groups.some((group) => group.category.id === selectedFilterCategory)) {
+    setSelectedFilterCategory('all')
+  }
+
   const uncheckedItems = items.filter((i) => !i.checked)
   const checkedItems = items.filter((i) => i.checked)
 
@@ -238,6 +265,7 @@ export function ShoppingView() {
 
   return (
     <div className="space-y-4 tabbar-offset">
+      {errorMessage && <p role="alert" className="text-sm text-[#EF4444]">{errorMessage}</p>}
       {/* Header */}
       <div className="flex items-center justify-between pt-1 pb-0.5">
         <div>
@@ -524,21 +552,23 @@ export function ShoppingView() {
                       key={item.id}
                       className="flex items-center justify-between px-3.5 py-3 opacity-60 hover:opacity-100 transition"
                     >
-                      <div
+                      <button
+                        type="button"
+                        aria-label={`Remettre ${item.name} \u00e0 acheter`}
                         onClick={() => toggleItem(item)}
                         className="flex items-center gap-2 flex-1 cursor-pointer select-none min-w-0"
                       >
                         {/* Checkbox verte remplie */}
-                        <div className="w-11 h-11 flex items-center justify-center shrink-0">
-                          <div className="w-[22px] h-[22px] rounded-full bg-[#22C55E] text-white flex items-center justify-center shrink-0">
+                        <span className="w-11 h-11 flex items-center justify-center shrink-0">
+                          <span className="w-[22px] h-[22px] rounded-full bg-[#22C55E] text-white flex items-center justify-center shrink-0">
                             <Check className="w-3.5 h-3.5 stroke-[3]" />
-                          </div>
-                        </div>
+                          </span>
+                        </span>
 
                         <span className="line-through text-sm text-[#A8A29E] font-medium truncate">
                           {item.name}
                         </span>
-                      </div>
+                      </button>
 
                       <button
                         onClick={() => deleteItem(item.id)}

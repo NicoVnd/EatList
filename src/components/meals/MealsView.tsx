@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { MealPlan, MealIdea } from '@/types/app'
 import { useHousehold } from '@/context/HouseholdContext'
@@ -24,6 +24,7 @@ import {
   ArrowRight,
   ShoppingBag,
 } from 'lucide-react'
+import { readMealsViewState, saveMealsViewState, MealsSubTab } from '@/lib/navigationSession'
 import { RecipesView } from '@/components/recipes/RecipesView'
 
 // Obtenir le lundi d'une date donnée
@@ -37,11 +38,19 @@ function getMonday(d: Date): Date {
 }
 
 // Formater une date en YYYY-MM-DD
-function formatDateISO(date: Date): string {
-  const year = date.getFullYear()
+function formatLocalDateKey(date: Date): string {
+  const year = String(date.getFullYear()).padStart(4, '0')
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+function parseLocalDateKey(key: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return null
+  const [year, month, day] = key.split('-').map(Number)
+  const date = new Date(year, month - 1, day)
+  if (year < 100) date.setFullYear(year)
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null
 }
 
 const DAYS_NAMES = [
@@ -59,11 +68,24 @@ export function MealsView() {
   const { user } = useAuth()
   const supabase = createClient()
 
-  // Onglet sous-navigation : 'week' | 'recipes' | 'ideas'
-  const [subTab, setSubTab] = useState<'week' | 'recipes' | 'ideas'>('week')
+  // Onglet sous-navigation : 'menu' | 'recipes' | 'ideas'
+  const [subTab, setSubTab] = useState<MealsSubTab>(() => readMealsViewState(household?.id).subTab ?? 'menu')
 
   // Semaine sélectionnée (commence le lundi)
-  const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()))
+  const [weekStart, setWeekStart] = useState<Date>(() => parseLocalDateKey(readMealsViewState(household?.id).weekStart ?? '') ?? getMonday(new Date()))
+  const [restoredScope, setRestoredScope] = useState(household?.id)
+
+  useEffect(() => {
+    const state = readMealsViewState(household?.id)
+    setSubTab(state.subTab ?? 'menu')
+    setWeekStart(parseLocalDateKey(state.weekStart ?? '') ?? getMonday(new Date()))
+    setRestoredScope(household?.id)
+  }, [household?.id])
+
+  useEffect(() => {
+    if (restoredScope !== household?.id) return
+    saveMealsViewState({ weekStart: formatLocalDateKey(weekStart), subTab }, household?.id)
+  }, [weekStart, subTab, household?.id, restoredScope])
 
   // Données
   const [mealPlans, setMealPlans] = useState<{ [dateKey: string]: MealPlan }>({})
@@ -93,7 +115,7 @@ export function MealsView() {
   const [randomIdea, setRandomIdea] = useState<MealIdea | null>(null)
 
   const memberMap = new Map(members.map((m) => [m.user_id, m.user?.name || 'Membre']))
-  const todayISO = formatDateISO(new Date())
+  const todayISO = formatLocalDateKey(new Date())
 
   const showToast = (msg: string) => {
     setToastMessage(msg)
@@ -103,13 +125,14 @@ export function MealsView() {
   const addMealToShopping = async (mealTitle: string) => {
     if (!household || !user || !mealTitle.trim()) return
     try {
-      await supabase.from('shopping_items').insert({
+      const { error } = await supabase.from('shopping_items').insert({
         household_id: household.id,
         name: mealTitle.trim(),
         quantity: null,
         checked: false,
         added_by: user.id,
       })
+      if (error) throw error
       showToast(`« ${mealTitle} » ajouté aux courses !`)
     } catch (err) {
       console.error('Erreur ajout repas aux courses:', err)
@@ -123,8 +146,8 @@ export function MealsView() {
     return {
       name: DAYS_NAMES[i],
       date: dayDate,
-      iso: formatDateISO(dayDate),
-      isToday: formatDateISO(dayDate) === todayISO,
+      iso: formatLocalDateKey(dayDate),
+      isToday: formatLocalDateKey(dayDate) === todayISO,
       formattedLabel: new Intl.DateTimeFormat('fr-FR', {
         day: 'numeric',
         month: 'short',
@@ -154,7 +177,7 @@ export function MealsView() {
   }
 
   const isCurrentWeek =
-    formatDateISO(weekStart) === formatDateISO(getMonday(new Date()))
+    formatLocalDateKey(weekStart) === formatLocalDateKey(getMonday(new Date()))
 
   // Titre de la semaine
   const weekEnd = new Date(weekStart)
@@ -171,8 +194,8 @@ export function MealsView() {
   // Charger les repas de la semaine
   const fetchWeekMeals = useCallback(async () => {
     if (!household) return
-    const startStr = formatDateISO(weekStart)
-    const endStr = formatDateISO(weekEnd)
+    const startStr = formatLocalDateKey(weekStart)
+    const endStr = formatLocalDateKey(weekEnd)
 
     try {
       const { data, error } = await supabase
@@ -216,10 +239,15 @@ export function MealsView() {
   useEffect(() => {
     if (!household) return
     setLoading(true)
-    Promise.all([fetchWeekMeals(), fetchIdeas()]).finally(() => {
+    fetchWeekMeals().finally(() => {
       setLoading(false)
     })
-  }, [household, fetchWeekMeals, fetchIdeas])
+  }, [household, fetchWeekMeals])
+
+  useEffect(() => { void fetchIdeas() }, [fetchIdeas])
+
+  const fetchWeekMealsRef = useRef(fetchWeekMeals)
+  useEffect(() => { fetchWeekMealsRef.current = fetchWeekMeals }, [fetchWeekMeals])
 
   // Realtime Supabase
   useEffect(() => {
@@ -236,7 +264,7 @@ export function MealsView() {
           filter: `household_id=eq.${household.id}`,
         },
         () => {
-          fetchWeekMeals()
+          fetchWeekMealsRef.current()
         }
       )
       .on(
@@ -256,11 +284,11 @@ export function MealsView() {
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [household, supabase, fetchWeekMeals, fetchIdeas])
+  }, [household, supabase, fetchIdeas])
 
   // Sauvegarder un repas (midi ou soir)
   const saveMeal = async (date: string, type: 'lunch' | 'dinner', value: string) => {
-    if (!household) return
+    if (!household) return false
     const cleanVal = value.trim() || null
 
     const existing = mealPlans[date]
@@ -272,15 +300,15 @@ export function MealsView() {
           updated_at: new Date().toISOString(),
         }
 
+        const { error } = await supabase
+          .from('meal_plans')
+          .update(updatePayload)
+          .eq('id', existing.id)
+        if (error) throw error
         setMealPlans((prev) => ({
           ...prev,
           [date]: { ...prev[date], [type]: cleanVal },
         }))
-
-        await supabase
-          .from('meal_plans')
-          .update(updatePayload)
-          .eq('id', existing.id)
       } else {
         const insertPayload: any = {
           household_id: household.id,
@@ -289,20 +317,23 @@ export function MealsView() {
           dinner: type === 'dinner' ? cleanVal : null,
         }
 
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('meal_plans')
           .insert(insertPayload)
           .select()
           .single()
 
+        if (error) throw error
         if (data) {
           setMealPlans((prev) => ({ ...prev, [date]: data as MealPlan }))
         }
       }
     } catch (err) {
       console.error('Erreur sauvegarde repas:', err)
-      fetchWeekMeals()
+      window.alert('Impossible de sauvegarder le repas. Réessayez.')
+      return false
     }
+    return true
   }
 
   // Ajouter une idée de repas
@@ -337,9 +368,10 @@ export function MealsView() {
 
   // Supprimer une idée
   const handleDeleteIdea = async (id: string) => {
-    setIdeas((prev) => prev.filter((i) => i.id !== id))
     try {
-      await supabase.from('meal_ideas').delete().eq('id', id)
+      const { error } = await supabase.from('meal_ideas').delete().eq('id', id)
+      if (error) throw error
+      setIdeas((prev) => prev.filter((i) => i.id !== id))
     } catch (err) {
       console.error('Erreur suppression idée:', err)
       fetchIdeas()
@@ -349,9 +381,9 @@ export function MealsView() {
   // Assigner une idée ou recette à un jour
   const assignIdeaToDay = async (date: string, type: 'lunch' | 'dinner') => {
     if (!assigningIdea) return
-    await saveMeal(date, type, assigningIdea.title)
+    if (!await saveMeal(date, type, assigningIdea.title)) return
     setAssigningIdea(null)
-    setSubTab('week')
+    setSubTab('menu')
     showToast(`Repas planifié pour le ${type === 'lunch' ? 'midi' : 'soir'} !`)
   }
 
@@ -384,7 +416,7 @@ export function MealsView() {
         </div>
 
         {/* Bouton Aujourd'hui si hors semaine courante */}
-        {!isCurrentWeek && subTab === 'week' && (
+        {!isCurrentWeek && subTab === 'menu' && (
           <button
             onClick={goToCurrentWeek}
             className="text-xs font-semibold text-[#F97316] bg-white border border-[#E7E5E4] px-2.5 py-1 rounded-full active:bg-[#FFFDF9] transition"
@@ -397,9 +429,9 @@ export function MealsView() {
       {/* Segmented Control : Semaine vs Recettes vs Idées */}
       <div className="grid grid-cols-3 p-1 bg-[#F5F5F4] border border-[#E7E5E4] rounded-2xl">
         <button
-          onClick={() => setSubTab('week')}
+          onClick={() => setSubTab('menu')}
           className={`py-2 text-xs font-semibold rounded-xl flex items-center justify-center gap-1 transition select-none ${
-            subTab === 'week'
+            subTab === 'menu'
               ? 'bg-white text-[#1C1917] shadow-sm'
               : 'text-[#78716C] hover:text-[#1C1917]'
           }`}
@@ -434,7 +466,7 @@ export function MealsView() {
       {/* ======================================================== */}
       {/* VUE 1 : PLANNING DE LA SEMAINE (LUNDI AU DIMANCHE)       */}
       {/* ======================================================== */}
-      {subTab === 'week' && (
+      {subTab === 'menu' && (
         <div className="space-y-4">
           {/* Navigateur de semaine */}
           <div className="flex items-center justify-between bg-white border border-[#E7E5E4] rounded-2xl p-1.5 px-3">
@@ -828,10 +860,9 @@ export function MealsView() {
             </div>
 
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault()
-                saveMeal(editingDay.date, editingDay.mealType, mealInputValue)
-                setEditingDay(null)
+                if (await saveMeal(editingDay.date, editingDay.mealType, mealInputValue)) setEditingDay(null)
               }}
               className="space-y-4"
             >
@@ -868,9 +899,8 @@ export function MealsView() {
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    saveMeal(editingDay.date, editingDay.mealType, '')
-                    setEditingDay(null)
+                  onClick={async () => {
+                    if (await saveMeal(editingDay.date, editingDay.mealType, '')) setEditingDay(null)
                   }}
                   className="px-4 py-3 rounded-2xl bg-[#F5F5F4] text-[#78716C] hover:text-[#EF4444] text-xs font-semibold transition"
                 >
