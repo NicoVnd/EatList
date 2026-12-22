@@ -37,14 +37,13 @@ html, body {
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-/* Share the home-indicator inset above and below the controls for visual balance. */
+/* Keep controls above the home indicator without doubling the inset. */
 .bottom-nav {
-  --nav-vertical-inset: max(8px, calc(env(safe-area-inset-bottom, 0px) / 2));
-  padding: var(--nav-vertical-inset) max(8px, env(safe-area-inset-right, 0px)) var(--nav-vertical-inset) max(8px, env(safe-area-inset-left, 0px));
+  padding: 8px max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
 }
 
 .tabbar-offset {
-  padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(73px + max(8px, env(safe-area-inset-bottom, 0px)));
 }
 
 html {

@@ -77,6 +77,16 @@ export function Header() {
     }
   }
 
+  const shareHouseholdId = async () => {
+    if (!household || typeof navigator.share !== 'function') return
+    try {
+      await navigator.share({ title: household.name, text: household.id })
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return
+      console.error('Erreur de partage:', error)
+    }
+  }
+
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!user || !nameInput.trim()) return
@@ -419,40 +429,26 @@ export function Header() {
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#A8A29E] mb-2 px-1">
                   Code pour inviter un proche
                 </div>
-                <button
-                  onClick={copyHouseholdId}
-                  className="w-full flex items-center justify-between p-3.5 bg-[#FFFDF9] active:bg-[#F5F5F4] rounded-2xl text-left transition cursor-pointer"
-                >
-                  <div className="truncate pr-3">
-                    <div className="text-[11px] text-[#A8A29E] font-mono truncate">
-                      {household?.id}
-                    </div>
-                    <div className="text-xs text-[#1C1917] font-medium mt-0.5">
-                      {copied
-                        ? 'Copié dans le presse-papier !'
-                        : 'Toucher pour copier le code de partage'}
-                    </div>
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#FFFDF9] p-3.5">
+                  <div className="w-full truncate text-[11px] text-[#A8A29E] font-mono">
+                    {household?.id}
                   </div>
-                  <div
-                    className={`shrink-0 flex items-center justify-center px-3 py-1.5 rounded-full text-xs font-semibold transition ${
-                      copied
-                        ? 'bg-[#22C55E] text-white'
-                        : 'bg-[#F97316] text-white'
-                    }`}
+                  <button
+                    onClick={copyHouseholdId}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#F97316] text-white text-xs font-semibold"
                   >
-                    {copied ? (
-                      <span className="flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                        Copié
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1">
-                        <Copy className="w-3.5 h-3.5" />
-                        Copier
-                      </span>
-                    )}
-                  </div>
-                </button>
+                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Copié' : 'Copier'}
+                  </button>
+                  {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                    <button
+                      onClick={shareHouseholdId}
+                      className="px-3 py-1.5 rounded-full border border-[#E7E5E4] text-[#1C1917] text-xs font-semibold"
+                    >
+                      Partager
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Si l'utilisateur appartient à plusieurs foyers */}

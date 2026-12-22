@@ -37,6 +37,44 @@ export function ShoppingView() {
   const [selectedFilterCategory, setSelectedFilterCategory] = useState<string>('all')
   const [groupByCategory, setGroupByCategory] = useState(true)
 
+  const [prefsHousehold, setPrefsHousehold] = useState<string | null>(null)
+  const [confirmClear, setConfirmClear] = useState(false)
+
+  useEffect(() => {
+    // Restore the external session snapshot when the household changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setShowChecked(true)
+    setGroupByCategory(true)
+    setSelectedFilterCategory('all')
+    setConfirmClear(false)
+    if (household?.id) {
+      try {
+        const prefs = JSON.parse(sessionStorage.getItem(`eatlist:shopping-prefs:${household.id}`) || 'null')
+        if (typeof prefs?.showChecked === 'boolean') setShowChecked(prefs.showChecked)
+        if (typeof prefs?.groupByCategory === 'boolean') setGroupByCategory(prefs.groupByCategory)
+        if (prefs?.selectedFilterCategory === 'all' || GROCERY_CATEGORIES.some(cat => cat.id === prefs?.selectedFilterCategory)) {
+          setSelectedFilterCategory(prefs.selectedFilterCategory)
+        }
+      } catch {}
+    }
+    setPrefsHousehold(household?.id ?? null)
+  }, [household?.id])
+
+  useEffect(() => {
+    if (!household?.id || prefsHousehold !== household.id) return
+    try {
+      sessionStorage.setItem(`eatlist:shopping-prefs:${household.id}`, JSON.stringify({
+        showChecked, groupByCategory, selectedFilterCategory,
+      }))
+    } catch {}
+  }, [household?.id, prefsHousehold, showChecked, groupByCategory, selectedFilterCategory])
+
+  useEffect(() => {
+    if (!confirmClear) return
+    const timer = window.setTimeout(() => setConfirmClear(false), 5000)
+    return () => window.clearTimeout(timer)
+  }, [confirmClear])
+
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.user_id, m.user?.name || 'Membre'])),
     [members]
@@ -150,6 +188,7 @@ export function ShoppingView() {
   const toggleItem = async (item: ShoppingItem) => {
     setErrorMessage(null)
     const updatedChecked = !item.checked
+    if (updatedChecked) { try { navigator.vibrate?.(10) } catch {} }
     setItems((prev) =>
       prev.map((i) => (i.id === item.id ? { ...i, checked: updatedChecked } : i))
     )
@@ -184,6 +223,7 @@ export function ShoppingView() {
   }
 
   const clearCheckedItems = async () => {
+    setConfirmClear(false)
     setErrorMessage(null)
     const checkedIds = items.filter((i) => i.checked).map((i) => i.id)
     if (checkedIds.length === 0) return
@@ -231,10 +271,6 @@ export function ShoppingView() {
     }
   }, [items])
 
-  if (selectedFilterCategory !== 'all' && !categorizedUncheckedItems.groups.some((group) => group.category.id === selectedFilterCategory)) {
-    setSelectedFilterCategory('all')
-  }
-
   const uncheckedItems = items.filter((i) => !i.checked)
   const checkedItems = items.filter((i) => i.checked)
 
@@ -264,7 +300,7 @@ export function ShoppingView() {
   }, [newItemName])
 
   return (
-    <div className="space-y-4 tabbar-offset">
+    <div className="space-y-4 tabbar-offset" style={{ paddingBottom: 'calc(176px + env(safe-area-inset-bottom, 0px))' }}>
       {errorMessage && <p role="alert" className="text-sm text-[#EF4444]">{errorMessage}</p>}
       {/* Header */}
       <div className="flex items-center justify-between pt-1 pb-0.5">
@@ -305,19 +341,23 @@ export function ShoppingView() {
 
           {checkedItems.length > 0 && (
             <button
-              onClick={clearCheckedItems}
+              onClick={() => confirmClear ? void clearCheckedItems() : setConfirmClear(true)}
               className="text-xs font-semibold text-[#EF4444] hover:bg-[#EF4444]/10 transition py-1.5 px-3 rounded-xl bg-white border border-[#E7E5E4]"
             >
-              Vider ({checkedItems.length})
+              {confirmClear ? 'Confirmer' : 'Vider'} ({checkedItems.length})
             </button>
           )}
         </div>
       </div>
 
+      {confirmClear && (
+        <button type="button" onClick={() => setConfirmClear(false)} className="text-sm underline">Annuler</button>
+      )}
+
       {/* Barre d'ajout rapide */}
       <form
         onSubmit={handleAddItem}
-        className="bg-white rounded-2xl p-2 pl-3 border border-[#E7E5E4] flex items-center gap-2.5 transition focus-within:ring-2 focus-within:ring-[#F97316]/25 focus-within:border-[#F97316]"
+        className="fixed left-3 right-3 bottom-[calc(88px+env(safe-area-inset-bottom,0px))] z-30 shadow-lg sm:static sm:shadow-none bg-white rounded-2xl p-2 pl-3 border border-[#E7E5E4] flex items-center gap-2.5 transition focus-within:ring-2 focus-within:ring-[#F97316]/25 focus-within:border-[#F97316]"
       >
         <div className="w-7 h-7 rounded-full bg-[#F97316]/10 text-[#F97316] flex items-center justify-center shrink-0">
           <Plus className="w-4 h-4 stroke-[2.5]" />
@@ -326,6 +366,7 @@ export function ShoppingView() {
         <input
           ref={inputRef}
           type="text"
+          aria-label="Ajouter un article"
           placeholder="Ajouter un article..."
           value={newItemName}
           onChange={(e) => setNewItemName(e.target.value)}
@@ -399,7 +440,7 @@ export function ShoppingView() {
             Votre liste est vide
           </h2>
           <p className="text-sm text-[#78716C] max-w-[240px] mx-auto mt-1">
-            Ajoutez les articles nécessaires ci-dessus. Tout le foyer les verra en temps réel.
+            Ajoutez les articles nécessaires avec la barre d’ajout. Tout le foyer les verra en temps réel.
           </p>
         </div>
       ) : (

@@ -31,13 +31,13 @@ export function BottomNav({
     },
     {
       id: 'shopping',
-      label: 'Liste courses',
+      label: 'Courses',
       icon: ShoppingBag,
       badgeCount: shoppingItemsCount,
     },
     {
       id: 'budget',
-      label: 'Budget courses',
+      label: 'Budget',
       icon: PieChart,
     },
     { id: 'fuel', label: 'Essence', icon: Fuel },

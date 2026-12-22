@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useAuth } from '@/context/AuthContext'
 import { useHousehold } from '@/context/HouseholdContext'
 import { createClient } from '@/lib/supabase/client'
+import { OfflineBanner } from '@/components/layout/OfflineBanner'
 import { Header } from '@/components/layout/Header'
 import { BottomNav } from '@/components/layout/BottomNav'
 import { readNavigationTab, saveNavigationTab, type TabType } from '@/lib/navigationSession'
@@ -96,6 +97,7 @@ export default function HomePage() {
     <div className="min-h-screen bg-[#FFFDF9] text-[#1C1917] flex flex-col selection:bg-[#F97316]/20">
       {/* Top Header */}
       <Header />
+      <OfflineBanner />
 
       {/* Zone de contenu principale */}
       <main className="flex-1 max-w-md w-full mx-auto px-4 pt-2">

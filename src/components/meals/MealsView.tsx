@@ -336,6 +336,8 @@ export function MealsView() {
     return true
   }
 
+  const [weekBusy, setWeekBusy] = useState(false)
+
   // Ajouter une idée de repas
   const handleAddIdea = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -421,7 +423,7 @@ export function MealsView() {
             onClick={goToCurrentWeek}
             className="text-xs font-semibold text-[#F97316] bg-white border border-[#E7E5E4] px-2.5 py-1 rounded-full active:bg-[#FFFDF9] transition"
           >
-            Aujourd&apos;hui
+            Cette semaine
           </button>
         )}
       </div>
@@ -866,6 +868,35 @@ export function MealsView() {
               }}
               className="space-y-4"
             >
+              {editingDay.currentValue && <label className="block text-sm">Déplacer vers
+                <select className="w-full border rounded-xl p-3" value="" disabled={weekBusy} onChange={async e => {
+                  if (!e.target.value || !household) return
+                  const [date, slot] = e.target.value.split('|') as [string, 'lunch' | 'dinner']
+                  setWeekBusy(true)
+                  try {
+                    const { data: target, error } = await supabase.from('meal_plans').select('*').eq('household_id', household.id).eq('date', date).maybeSingle()
+                    if (error) throw error
+                    if (target?.[slot]) { showToast('Ce créneau est déjà occupé.'); return }
+                    if (target) {
+                      let query = supabase.from('meal_plans').update({ [slot]: editingDay.currentValue }).eq('id', target.id)
+                      query = target[slot] === null ? query.is(slot, null) : query.eq(slot, '')
+                      const { data, error } = await query.select('id')
+                      if (error || !data?.length) throw error || new Error('Créneau modifié')
+                    } else {
+                      const { error } = await supabase.from('meal_plans').insert({ household_id: household.id, date, [slot]: editingDay.currentValue })
+                      if (error) throw error
+                    }
+                    const { data, error: clearError } = await supabase.from('meal_plans').update({ [editingDay.mealType]: null }).eq('id', mealPlans[editingDay.date].id).eq(editingDay.mealType, editingDay.currentValue).select('id')
+                    if (clearError || !data?.length) { showToast('Copié, mais le repas source a été conservé.'); return }
+                    setEditingDay(null)
+                    showToast('Repas déplacé')
+                  } catch { showToast('Déplacement impossible. Réessayez.') }
+                  finally { await fetchWeekMeals(); setWeekBusy(false) }
+                }}>
+                  <option value="">Choisir un créneau vide</option>
+                  {weekDays.flatMap(day => (['lunch', 'dinner'] as const).filter(slot => !mealPlans[day.iso]?.[slot]).map(slot => <option key={`${day.iso}-${slot}`} value={`${day.iso}|${slot}`}>{day.name} — {slot === 'lunch' ? 'Midi' : 'Soir'}</option>))}
+                </select>
+              </label>}
               <input
                 type="text"
                 autoFocus

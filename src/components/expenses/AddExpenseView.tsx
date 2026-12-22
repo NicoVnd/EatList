@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useHousehold } from '@/context/HouseholdContext'
 import { useAuth } from '@/context/AuthContext'
@@ -23,11 +23,22 @@ interface AddExpenseViewProps {
 
 const quickStores = ['Intermarché', 'Grand Frais', 'Auchan', 'Lidl', 'Action']
 
-export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groceries' }: AddExpenseViewProps) {
+function uniqueStores(stores: string[]) {
+  return stores.map((store) => store.trim()).filter((store, index, all) =>
+    store && all.findIndex((other) => other.toLocaleLowerCase() === store.toLocaleLowerCase()) === index
+  ).slice(0, 7)
+}
+
+export function AddExpenseView(props: AddExpenseViewProps) {
+  const { household } = useHousehold()
+  return <ExpenseForm key={`${household?.id ?? ''}:${props.expense?.id ?? 'new'}:${props.expense?.category ?? props.category ?? 'groceries'}`} {...props} />
+}
+
+function ExpenseForm({ onSuccess, expense, onCancel, category = 'groceries' }: AddExpenseViewProps) {
   const expenseCategory = expense?.category ?? category
   const isFuel = expenseCategory === 'fuel'
   const defaultDescription = isFuel ? 'Essence' : 'Courses'
-  const stores = isFuel ? ['TotalEnergies', 'Esso', 'Shell', 'Intermarché', 'E.Leclerc'] : quickStores
+  const defaultStores = isFuel ? ['TotalEnergies', 'Esso', 'Shell', 'Intermarché', 'E.Leclerc'] : quickStores
   const { household, members } = useHousehold()
   const { user } = useAuth()
   const supabase = createClient()
@@ -36,12 +47,65 @@ export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groce
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
   const [amount, setAmount] = useState(expense ? String(expense.amount) : '')
-  const [paidBy, setPaidBy] = useState(expense?.paid_by || user?.id || '')
+  const [selectedPaidBy, setPaidBy] = useState(expense?.paid_by || '')
+  const paidBy = selectedPaidBy || user?.id || ''
   const [purchasedAt, setPurchasedAt] = useState(expense?.purchased_at || today)
   const [description, setDescription] = useState(expense?.description || '')
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [recentStores, setRecentStores] = useState<string[]>([])
+  const [restoredDraftKey, setRestoredDraftKey] = useState<string | null>(null)
+  const draftDismissed = useRef(false)
+  const draftKey = !expense && household ? `eatlist:expense-draft:${household.id}:${expenseCategory}` : null
+  const storesKey = household ? `eatlist:recent-stores:${household.id}:${expenseCategory}` : null
+  const stores = uniqueStores([...recentStores, ...defaultStores])
+
+  // Browser storage is restored after hydration, before enabling draft writes.
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    let savedStores: string[] = []
+    try {
+      const saved: unknown = storesKey ? JSON.parse(localStorage.getItem(storesKey) || '[]') : []
+      if (Array.isArray(saved)) savedStores = uniqueStores(saved.filter((store): store is string => typeof store === 'string'))
+    } catch { /* Storage may be unavailable in private browsing. */ }
+    setRecentStores(savedStores)
+  }, [storesKey])
+
+  useEffect(() => {
+    if (!draftKey) return
+    draftDismissed.current = false
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(draftKey) || 'null')
+      if (draft && typeof draft === 'object') {
+        if (typeof draft.amount === 'string') setAmount(draft.amount)
+        if (typeof draft.description === 'string') setDescription(draft.description)
+        if (typeof draft.purchasedAt === 'string') setPurchasedAt(draft.purchasedAt)
+        if (typeof draft.paidBy === 'string') setPaidBy(draft.paidBy)
+      }
+    } catch { /* A missing or unreadable draft must not block entry. */ }
+    setRestoredDraftKey(draftKey)
+  }, [draftKey])
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  useEffect(() => {
+    if (!draftKey || restoredDraftKey !== draftKey || draftDismissed.current || success) return
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify({ amount, description, purchasedAt, paidBy }))
+    } catch { /* Entry remains available when storage is full or disabled. */ }
+  }, [draftKey, restoredDraftKey, amount, description, purchasedAt, paidBy, success])
+
+  const clearDraft = () => {
+    draftDismissed.current = true
+    try {
+      if (draftKey) sessionStorage.removeItem(draftKey)
+    } catch { /* Storage access is optional. */ }
+  }
+
+  const handleCancel = () => {
+    clearDraft()
+    onCancel?.()
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -78,6 +142,14 @@ export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groce
       if (insertError) {
         setError(insertError.message)
       } else {
+        if (storesKey && description.trim()) {
+          const updatedStores = uniqueStores([description, ...recentStores])
+          setRecentStores(updatedStores)
+          try {
+            localStorage.setItem(storesKey, JSON.stringify(updatedStores))
+          } catch { /* Saving an expense does not depend on browser storage. */ }
+        }
+        clearDraft()
         setSuccess(true)
         setTimeout(() => {
           setAmount('')
@@ -97,7 +169,7 @@ export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groce
     <div className="space-y-4 tabbar-offset">
       {/* Header */}
       <div className="pt-1 pb-0.5">
-        {onCancel && <button type="button" onClick={onCancel} disabled={loading || success} className="mb-2 flex items-center gap-2 text-sm font-semibold text-[#78716C] disabled:opacity-40"><ArrowLeft className="w-4 h-4" />{isFuel ? 'Retour à l’essence' : 'Retour au budget courses'}</button>}
+        {onCancel && <button type="button" onClick={handleCancel} disabled={loading || success} className="mb-2 min-h-11 flex items-center gap-2 text-sm font-semibold text-[#78716C] disabled:opacity-40"><ArrowLeft className="w-4 h-4" />{isFuel ? 'Retour à l’essence' : 'Retour au budget courses'}</button>}
         <h1 className="text-2xl font-bold tracking-tight text-[#1C1917]">
           {expense ? 'Modifier la dépense' : isFuel ? 'Dépense d’essence' : 'Dépense de courses'}
         </h1>
@@ -135,6 +207,7 @@ export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groce
               <input
                 type="text"
                 inputMode="decimal"
+                enterKeyHint="next"
                 aria-label="Montant payé en euros"
                 required
                 placeholder="0"
@@ -205,6 +278,7 @@ export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groce
                 <Store className="w-5 h-5 text-[#A8A29E] shrink-0" />
                 <input
                   type="text"
+                  enterKeyHint="next"
                   aria-label={isFuel ? 'Station-service' : 'Enseigne ou magasin'}
                   placeholder={isFuel ? 'Station-service' : 'Enseigne ou magasin'}
                   value={description}
@@ -221,6 +295,7 @@ export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groce
                 </div>
                 <input
                   type="date"
+                  enterKeyHint="done"
                   aria-label="Date d’achat"
                   required
                   value={purchasedAt}
@@ -252,7 +327,7 @@ export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groce
           </div>
 
           {/* Bouton de validation */}
-          <div className="pt-2">
+          <div className="sticky bottom-0 z-10 space-y-3 rounded-2xl bg-[#FFFDF9] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border border-[#E7E5E4]">
             <button
               type="submit"
               disabled={loading || success || !amount}
@@ -267,6 +342,11 @@ export function AddExpenseView({ onSuccess, expense, onCancel, category = 'groce
                 </>
               )}
             </button>
+            {onCancel && (
+              <button type="button" onClick={handleCancel} disabled={loading || success} className="w-full min-h-12 rounded-2xl border border-[#E7E5E4] bg-white text-sm font-semibold text-[#78716C] disabled:opacity-40">
+                Annuler
+              </button>
+            )}
           </div>
         </form>
       )}

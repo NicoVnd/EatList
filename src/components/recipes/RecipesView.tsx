@@ -44,8 +44,15 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
 
   const [recipes, setRecipes] = useState<Recipe[]>([])
   const [loading, setLoading] = useState(true)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedCategory, setSelectedCategory] = useState('Tous')
+  const readPrefs = () => {
+    try { return JSON.parse(sessionStorage.getItem(`eatlist:recipes-prefs:${household?.id}`) || '{}') } catch { return {} }
+  }
+  const [searchQuery, setSearchQuery] = useState<string>(() => readPrefs().searchQuery || '')
+  const [selectedCategory, setSelectedCategory] = useState<string>(() => readPrefs().selectedCategory || 'Tous')
+  useEffect(() => {
+    if (!household) return
+    try { sessionStorage.setItem(`eatlist:recipes-prefs:${household.id}`, JSON.stringify({ searchQuery, selectedCategory })) } catch { /* Storage unavailable. */ }
+  }, [household, searchQuery, selectedCategory])
 
   // Catégories personnalisées mémorisées pour le foyer
   const [customCategories, setCustomCategories] = useState<string[]>([])
@@ -70,7 +77,17 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
   const [quickCatInput, setQuickCatInput] = useState('')
 
   // Modale vue détaillée d'une recette
-  const [activeRecipe, setActiveRecipe] = useState<Recipe | null>(null)
+  const [activeRecipeId, setActiveRecipeId] = useState<string | null>(null)
+  const activeRecipe = useMemo(() => recipes.find(r => r.id === activeRecipeId) ?? null, [recipes, activeRecipeId])
+  const [portions, setPortions] = useState<Record<string, number>>({})
+  const [cooking, setCooking] = useState(false)
+  const [steps, setSteps] = useState<Record<string, boolean>>({})
+  const servings = activeRecipe ? portions[activeRecipe.id] ?? activeRecipe.servings ?? 4 : 4
+  const scaleIngredient = (line: string) => line.replace(/\d+(?:[.,]\d+)?(?:\/\d+)?/g, value => {
+    const parts = value.replace(',', '.').split('/').map(Number)
+    const number = parts[0] / (parts[1] || 1)
+    return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(number * servings / (activeRecipe?.servings || 4))
+  })
   const [isChangingCategory, setIsChangingCategory] = useState(false)
   const [ingredientsToast, setIngredientsToast] = useState(false)
 
@@ -86,14 +103,14 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
     setNewCategoryNameInput('')
     setIsAddingCategoryInline(false)
     setSaveError('')
-    setActiveRecipe(null)
+    setActiveRecipeId(null); setCooking(false)
     setIsCreating(true)
   }
 
   const closeRecipeForm = () => {
     if (isSubmitting) return
     setIsCreating(false)
-    if (editingRecipe) setActiveRecipe(editingRecipe)
+    if (editingRecipe) setActiveRecipeId(editingRecipe.id)
   }
 
   useEffect(() => {
@@ -282,7 +299,7 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
       setRecipes((prev) => editingRecipe
         ? prev.map((recipe) => recipe.id === savedRecipe.id ? savedRecipe : recipe)
         : [savedRecipe, ...prev.filter((recipe) => recipe.id !== savedRecipe.id)])
-      if (editingRecipe) setActiveRecipe(savedRecipe)
+      if (editingRecipe) setActiveRecipeId(savedRecipe.id)
       setIsCreating(false)
       setEditingRecipe(null)
       setIsAddingCategoryInline(false)
@@ -301,7 +318,7 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
       prev.map((r) => (r.id === recipeId ? { ...r, category: formatted } : r))
     )
     if (activeRecipe && activeRecipe.id === recipeId) {
-      setActiveRecipe({ ...activeRecipe, category: formatted })
+      setActiveRecipeId(activeRecipe.id)
     }
     setIsChangingCategory(false)
 
@@ -319,7 +336,7 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
   // Suppression d'une recette
   const handleDeleteRecipe = async (id: string) => {
     setRecipes((prev) => prev.filter((r) => r.id !== id))
-    if (activeRecipe?.id === id) setActiveRecipe(null)
+    if (activeRecipe?.id === id) setActiveRecipeId(null); setCooking(false)
 
     try {
       await supabase.from('recipes').delete().eq('id', id)
@@ -523,12 +540,12 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault()
-                    setActiveRecipe(recipe)
+                    setActiveRecipeId(recipe.id)
                     setIsChangingCategory(false)
                   }
                 }}
                 onClick={() => {
-                  setActiveRecipe(recipe)
+                  setActiveRecipeId(recipe.id)
                   setIsChangingCategory(false)
                 }}
                 className="bg-white rounded-2xl border border-stone-200 p-3.5 shadow-xs hover:border-orange-300 active:scale-[0.99] transition cursor-pointer flex items-center justify-between gap-3"
@@ -864,7 +881,7 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div
             className="fixed inset-0 bg-stone-900/40 backdrop-blur-xs"
-            onClick={() => setActiveRecipe(null)}
+            onClick={() => { setActiveRecipeId(null); setCooking(false) }}
           />
           <div className="mobile-sheet relative w-full max-w-md break-words bg-white rounded-t-3xl sm:rounded-2xl p-6 shadow-2xl z-10 space-y-5 max-h-[85vh] overflow-y-auto animate-in slide-in-from-bottom duration-200">
             <div className="w-9 h-1 rounded-full bg-stone-300 mx-auto -mt-2 mb-2 sm:hidden" />
@@ -921,13 +938,25 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
               </div>
 
               <button
-                onClick={() => setActiveRecipe(null)}
+                onClick={() => { setActiveRecipeId(null); setCooking(false) }}
                 className="w-8 h-8 rounded-full bg-stone-100 flex items-center justify-center text-[#78716C] hover:text-[#1C1917] shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
+            <div className="flex items-center gap-4">
+              <button aria-label="Moins de personnes" onClick={() => setPortions(p => ({ ...p, [activeRecipe.id]: Math.max(1, servings - 1) }))}>−</button>
+              <span>{servings} personnes</span>
+              <button aria-label="Plus de personnes" onClick={() => setPortions(p => ({ ...p, [activeRecipe.id]: servings + 1 }))}>+</button>
+              <button onClick={() => setCooking(true)}>En cuisine</button>
+            </div>
+            {cooking && <div role="dialog" aria-label="En cuisine" className="fixed inset-0 z-[70] bg-white overflow-y-auto p-6 text-xl space-y-6">
+              <button onClick={() => setCooking(false)}>Fermer le mode cuisine</button>
+              <h2 className="text-3xl font-bold">{activeRecipe.title}</h2>
+              <p className="whitespace-pre-line">{(Array.isArray(activeRecipe.ingredients) ? activeRecipe.ingredients : [activeRecipe.ingredients]).map(i => scaleIngredient(String(i ?? ''))).join('\n')}</p>
+              {(activeRecipe.instructions || '').split('\n').filter(Boolean).map((step, i) => <label key={i} className="flex gap-4 items-start"><input type="checkbox" checked={!!steps[`${activeRecipe.id}:${i}`]} onChange={e => setSteps(p => ({ ...p, [`${activeRecipe.id}:${i}`]: e.target.checked }))} /><span>{step}</span></label>)}
+            </div>}
             {/* Badges de temps */}
             {(activeRecipe.prep_time || activeRecipe.cook_time) && (
               <div className="flex items-center gap-4 bg-stone-50 border border-stone-200 p-3 rounded-xl text-xs text-[#1C1917] font-medium">
@@ -973,7 +1002,7 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
                   ).map((ing, i: number) => (
                     <div key={i} className="flex items-center gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#F97316] shrink-0" />
-                      <span>{String(ing)}</span>
+                      <span>{scaleIngredient(String(ing))}</span>
                     </div>
                   ))}
                 </div>
@@ -1003,7 +1032,7 @@ export function RecipesView({ onPlanRecipe }: RecipesViewProps) {
                 <button
                   onClick={() => {
                     onPlanRecipe(activeRecipe.title)
-                    setActiveRecipe(null)
+                    setActiveRecipeId(null); setCooking(false)
                   }}
                   className="flex-1 py-3 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs transition active:scale-[0.98]"
                 >
